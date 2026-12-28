@@ -1,0 +1,41 @@
+{
+  "name": "hydroclips-plugin-sdk",
+  "version": "1.0.0",
+  "description": "Zero-dependency SDK, validator, VM sandbox runner, scaffolder, and packager for HydroClips Native 2.0.5+ plugins.",
+  "license": "MIT",
+  "main": "./src/index.js",
+  "types": "./types/index.d.ts",
+  "bin": {
+    "hydroclips-plugin": "./bin/hydroclips-plugin.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "types/",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "keywords": [
+    "hydroclips",
+    "hydroclips-plugin",
+    "plugin-sdk",
+    "validator",
+    "sandbox",
+    "cli",
+    "windows"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HydroClips/hydroclips-plugin-sdk.git"
+  },
+  "bugs": {
+    "url": "https://github.com/HydroClips/hydroclips-plugin-sdk/issues"
+  },
+  "homepage": "https://hydroclips.com/docs"
+}

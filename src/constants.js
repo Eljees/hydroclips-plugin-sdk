@@ -1,0 +1,72 @@
+'use strict';
+
+const SUPPORTED_ICONS = Object.freeze([
+  'zap',
+  'play',
+  'sparkles',
+  'radio',
+  'camera',
+  'sliders',
+  'terminal',
+  'bot',
+  'message-square',
+  'cloud',
+  'refresh'
+]);
+
+const BUTTON_LOCATIONS = Object.freeze([
+  'sidebar_header',
+  'sidebar_actions',
+  'custom_tab'
+]);
+
+const BUTTON_VARIANTS = Object.freeze([
+  'default',
+  'primary',
+  'danger',
+  'accent'
+]);
+
+const CONFIG_FIELD_TYPES = Object.freeze([
+  'boolean',
+  'string',
+  'number',
+  'select',
+  'password',
+  'textarea'
+]);
+
+const SUPPORTED_HOOKS = Object.freeze([
+  'onInit',
+  'onClipSaved',
+  'onScreenshot',
+  'onRecordingStart',
+  'onRecordingStop',
+  'onAction',
+  'onButtonAction'
+]);
+
+const LOG_LEVELS = Object.freeze([
+  'info',
+  'warn',
+  'error',
+  'success'
+]);
+
+const NOTIFICATION_TYPES = Object.freeze([
+  'info',
+  'success',
+  'warning',
+  'error',
+  'recording'
+]);
+
+module.exports = {
+  SUPPORTED_ICONS,
+  BUTTON_LOCATIONS,
+  BUTTON_VARIANTS,
+  CONFIG_FIELD_TYPES,
+  SUPPORTED_HOOKS,
+  LOG_LEVELS,
+  NOTIFICATION_TYPES
+};
