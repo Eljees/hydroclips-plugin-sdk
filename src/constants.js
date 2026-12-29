@@ -43,7 +43,11 @@ const SUPPORTED_HOOKS = Object.freeze([
   'onRecordingStart',
   'onRecordingStop',
   'onAction',
-  'onButtonAction'
+  'onButtonAction',
+  'onShortcut',
+  'onTrayClick',
+  'onWindowMessage',
+  'onWindowClosed'
 ]);
 
 const LOG_LEVELS = Object.freeze([
@@ -61,6 +65,10 @@ const NOTIFICATION_TYPES = Object.freeze([
   'recording'
 ]);
 
+const MAX_ENTRY_BYTES = 5 * 1024 * 1024;
+const MAX_STORAGE_BYTES = 5 * 1024 * 1024;
+const MAX_WINDOWS = 20;
+
 module.exports = {
   SUPPORTED_ICONS,
   BUTTON_LOCATIONS,
@@ -68,5 +76,8 @@ module.exports = {
   CONFIG_FIELD_TYPES,
   SUPPORTED_HOOKS,
   LOG_LEVELS,
-  NOTIFICATION_TYPES
+  NOTIFICATION_TYPES,
+  MAX_ENTRY_BYTES,
+  MAX_STORAGE_BYTES,
+  MAX_WINDOWS
 };

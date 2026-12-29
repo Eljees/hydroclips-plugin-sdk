@@ -1,7 +1,7 @@
 {
   "name": "hydroclips-plugin-sdk",
-  "version": "1.0.0",
-  "description": "Zero-dependency SDK, validator, VM sandbox runner, scaffolder, and packager for HydroClips Native 2.0.5+ plugins.",
+  "version": "2.0.0",
+  "description": "Zero-dependency SDK, validator, Web Worker sandbox runner, scaffolder, and packager for HydroClips Native v2.1.5 plugins.",
   "license": "MIT",
   "main": "./src/index.js",
   "types": "./types/index.d.ts",
@@ -27,6 +27,7 @@
     "plugin-sdk",
     "validator",
     "sandbox",
+    "web-worker",
     "cli",
     "windows"
   ],

@@ -7,13 +7,17 @@ const {
   SUPPORTED_ICONS,
   BUTTON_LOCATIONS,
   BUTTON_VARIANTS,
-  CONFIG_FIELD_TYPES
+  CONFIG_FIELD_TYPES,
+  MAX_ENTRY_BYTES
 } = require('./constants');
 
 function stripCommentsAndStrings(source) {
   let result = '';
   let i = 0;
+  let lastSig = '';
   const len = source.length;
+  const regexPrevChars = new Set(['', '(', ',', '=', ':', '[', '{', '!', '&', '|', '?', ';', '\n', '+', '-', '*', '%', '~', '^', '<', '>']);
+
   while (i < len) {
     const ch = source[i];
     const next = source[i + 1];
@@ -34,6 +38,21 @@ function stripCommentsAndStrings(source) {
       result += ' ';
       continue;
     }
+    if (ch === '/' && regexPrevChars.has(lastSig)) {
+      i++;
+      let inClass = false;
+      while (i < len && source[i] !== '\n') {
+        if (source[i] === '\\') { i += 2; continue; }
+        if (source[i] === '[') { inClass = true; i++; continue; }
+        if (source[i] === ']') { inClass = false; i++; continue; }
+        if (source[i] === '/' && !inClass) { i++; break; }
+        i++;
+      }
+      while (i < len && /[a-z]/i.test(source[i])) i++;
+      result += '""';
+      lastSig = 'r';
+      continue;
+    }
     if (ch === "'" || ch === '"' || ch === '`') {
       const quote = ch;
       i++;
@@ -50,9 +69,11 @@ function stripCommentsAndStrings(source) {
         i++;
       }
       result += '""';
+      lastSig = 's';
       continue;
     }
     result += ch;
+    if (!/\s/.test(ch)) lastSig = ch;
     i++;
   }
   return result;
@@ -431,6 +452,15 @@ function validatePluginDir(dirPath) {
   }
 
   if (isInsideDir(resolvedDir, entryPath) && fs.existsSync(entryPath) && fs.statSync(entryPath).isFile()) {
+    const stat = fs.statSync(entryPath);
+    if (stat.size > MAX_ENTRY_BYTES) {
+      errors.push({
+        code: 'ENTRY_TOO_LARGE',
+        file: mainRel,
+        message: `Entry file "${mainRel}" (${stat.size} bytes) exceeds HydroClips v2.1.5 5 MB limit.`
+      });
+    }
+
     const code = fs.readFileSync(entryPath, 'utf8');
 
     try {
@@ -447,34 +477,59 @@ function validatePluginDir(dirPath) {
 
     const forbiddenChecks = [
       {
+        code: 'FORBIDDEN_FS',
+        regex: /\bfs\s*\./,
+        message: 'fs was removed in HydroClips Native v2.1.5. Use context.storage instead.'
+      },
+      {
+        code: 'FORBIDDEN_BUFFER',
+        regex: /\bBuffer\s*\./,
+        message: 'Buffer was removed in HydroClips Native v2.1.5. Use TextEncoder/Uint8Array instead.'
+      },
+      {
         code: 'FORBIDDEN_REQUIRE',
         regex: /\brequire\s*\(/,
-        message: 'require() is not available in the HydroClips VM sandbox.'
+        message: 'require() is not available in the HydroClips v2.1.5 Web Worker sandbox.'
       },
       {
         code: 'FORBIDDEN_IMPORT',
         regex: /(^|[\s;])import\s+(?:[\w*{}\s,]+\s+from\s+|["'])/m,
-        message: 'ES module import statements are not supported in the HydroClips VM sandbox.'
+        message: 'ES module import statements are not supported in the HydroClips v2.1.5 Web Worker sandbox.'
       },
       {
         code: 'FORBIDDEN_PROCESS',
         regex: /\bprocess\s*\./,
-        message: 'The global "process" object is not available in the HydroClips VM sandbox.'
+        message: 'The global "process" object is not available in the HydroClips v2.1.5 Web Worker sandbox.'
       },
       {
         code: 'FORBIDDEN_WINDOW',
         regex: /\bwindow\s*\./,
-        message: 'Browser global "window" is not available in the HydroClips VM sandbox.'
+        message: 'Browser global "window" is not available in the HydroClips v2.1.5 Web Worker sandbox.'
       },
       {
         code: 'FORBIDDEN_DOCUMENT',
         regex: /\bdocument\s*\./,
-        message: 'Browser global "document" is not available in the HydroClips VM sandbox.'
+        message: 'Browser global "document" is not available in the HydroClips v2.1.5 Web Worker sandbox.'
+      },
+      {
+        code: 'FORBIDDEN_LOCAL_STORAGE',
+        regex: /\blocalStorage\b/,
+        message: 'localStorage is not available in the HydroClips v2.1.5 Web Worker sandbox. Use context.storage instead.'
+      },
+      {
+        code: 'FORBIDDEN_XHR',
+        regex: /\bXMLHttpRequest\b/,
+        message: 'XMLHttpRequest is not available in the HydroClips v2.1.5 Web Worker sandbox. Use context.fetch instead.'
+      },
+      {
+        code: 'FORBIDDEN_IMPORT_SCRIPTS',
+        regex: /\bimportScripts\b/,
+        message: 'importScripts is not available in the HydroClips v2.1.5 Web Worker sandbox.'
       },
       {
         code: 'FORBIDDEN_ABORT_CONTROLLER',
         regex: /\bAbortController\b/,
-        message: 'AbortController is not supplied in the HydroClips VM sandbox. Use Promise.race with setTimeout instead.'
+        message: 'AbortController is not supplied in the HydroClips sandbox. Use Promise.race with setTimeout instead.'
       },
       {
         code: 'FORBIDDEN_ELECTRON',
@@ -491,14 +546,6 @@ function validatePluginDir(dirPath) {
           message: check.message
         });
       }
-    }
-
-    if (/\bsetInterval\s*\(/.test(stripped)) {
-      warnings.push({
-        code: 'TIMER_LEAK_RISK',
-        file: mainRel,
-        message: 'setInterval() is not automatically cleared on hot reload in HydroClips Native 2.0.5+. Prefer event-driven hooks.'
-      });
     }
   }
 

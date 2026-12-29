@@ -16,8 +16,9 @@ function scaffoldPlugin(targetDir, options = {}) {
   const folderName = path.basename(resolvedDir);
   const id = toSlug(options.id || folderName);
   const name = String(options.name || folderName).trim() || id;
-  const description = String(options.description || 'A HydroClips Native plugin.').trim();
+  const description = String(options.description || 'A HydroClips Native v2.1.5 plugin.').trim();
   const author = String(options.author || 'Your Name').trim();
+  const safeName = name.replace(/['\\]/g, '');
 
   fs.mkdirSync(resolvedDir, { recursive: true });
 
@@ -43,7 +44,7 @@ function scaffoldPlugin(targetDir, options = {}) {
   };
 
   const entryCode = `function escapeHTML(value) {
-  return String(value).replace(/[&<>"']/g, function (ch) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
     return {
       '&': '&amp;',
       '<': '&lt;',
@@ -54,52 +55,61 @@ function scaffoldPlugin(targetDir, options = {}) {
   });
 }
 
-function renderPanel(context, message) {
+async function renderPanel(context, message) {
+  const count = await context.storage.get('clipCount', 0);
   const safeMessage = escapeHTML(message || 'Ready.');
-  context.ui.setTabContent(
+  await context.ui.setTabContent(
     'main',
     '<div style="padding:12px;font-family:sans-serif;">' +
-      '<h3 style="margin:0 0 8px;">${name.replace(/['\\]/g, '')}</h3>' +
-      '<p style="margin:0;">' + safeMessage + '</p>' +
+      '<h3 style="margin:0 0 8px;">${safeName}</h3>' +
+      '<p style="margin:0 0 6px;">' + safeMessage + '</p>' +
+      '<p style="margin:0;opacity:0.8;">Tracked clips: <strong>' + escapeHTML(String(count)) + '</strong></p>' +
     '</div>'
   );
+  return { count };
 }
 
 module.exports = {
-  onInit(context) {
-    context.ui.registerTab({
+  async onInit(context) {
+    await context.ui.registerTab({
       id: 'main',
-      title: '${name.replace(/['\\]/g, '')}',
+      title: '${safeName}',
       icon: 'terminal',
       actions: [
-        { id: 'refresh', label: 'Refresh', location: 'custom_tab', actionId: 'refresh', variant: 'primary' }
+        { id: 'refresh', label: 'Refresh', location: 'custom_tab', actionId: 'refresh', variant: 'primary' },
+        { id: 'reset', label: 'Reset', location: 'custom_tab', actionId: 'reset', variant: 'danger' }
       ]
     });
-    context.ui.registerButton({
+    await context.ui.registerButton({
       id: 'open-main',
-      label: '${name.replace(/['\\]/g, '')}',
+      label: '${safeName}',
       icon: 'terminal',
       location: 'sidebar_actions',
       actionId: 'refresh',
       openTabId: 'main'
     });
-    renderPanel(context, 'Plugin initialized.');
+    await renderPanel(context, 'Plugin initialized.');
   },
-  onClipSaved(clip, context) {
+  async onClipSaved(clip, context) {
     const cfg = context.getConfig();
     const label = clip && clip.name ? clip.name : 'Unnamed clip';
-    renderPanel(context, 'Last clip: ' + label);
+    const next = Number(await context.storage.get('clipCount', 0)) + 1;
+    await context.storage.set('clipCount', next);
+    await renderPanel(context, 'Last clip: ' + label);
     if (cfg.showNotifications === true) {
-      context.showNotification('${name.replace(/['\\]/g, '')}', 'Saved: ' + label, 'success');
+      await context.showNotification('${safeName}', 'Saved: ' + label, 'success');
     }
     context.log('Processed clip ' + (clip && clip.id ? clip.id : 'unknown'), 'info');
   },
-  onAction(actionId, context) {
-    if (actionId !== 'refresh') {
-      throw new Error('Unknown action: ' + actionId);
+  async onAction(actionId, context) {
+    if (actionId === 'reset') {
+      await context.storage.set('clipCount', 0);
+      return renderPanel(context, 'Counter reset.');
     }
-    renderPanel(context, 'Updated at ' + new Date().toISOString());
-    return { ok: true };
+    if (actionId === 'refresh') {
+      return renderPanel(context, 'Updated at ' + new Date().toISOString());
+    }
+    throw new Error('Unknown action: ' + actionId);
   }
 };
 `;
@@ -110,7 +120,7 @@ ${description}
 
 ## Installation
 
-Copy this folder directly into \`%APPDATA%\\Hydro Clips\\plugins\\${id}\` and reload plugins in HydroClips Native 2.0.5+.
+Copy this folder directly into \`%APPDATA%\\Hydro Clips\\plugins\\${id}\` and reload plugins in HydroClips Native v2.1.5.
 
 ## License
 

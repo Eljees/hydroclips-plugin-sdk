@@ -47,7 +47,7 @@ function copyDirRecursive(src, dest) {
 }
 
 function printHelp() {
-  console.log(`hydroclips-plugin v${pkg.version}
+  console.log(`hydroclips-plugin v${pkg.version} (HydroClips Native v2.1.5)
 
 Usage:
   hydroclips-plugin init <dir> [--id <id>] [--name <name>] [--author <author>] [--description <desc>]
@@ -77,7 +77,24 @@ async function runSmokeTest(pluginDir) {
     copyDirRecursive(resolved, tempPluginDir);
     sandbox = createPluginSandbox(tempPluginDir, {
       mockOnlyFetch: true,
-      persistManifest: false
+      persistManifest: false,
+      initialClips: [
+        {
+          id: 'clip-initial-1',
+          name: 'Smoke Test Replay',
+          filePath: 'C:\\Videos\\HydroClips\\SmokeTestReplay.mp4',
+          duration: 18.5,
+          size: 4200000,
+          createdAt: '2026-12-28T12:00:00.000Z',
+          type: 'instant_replay',
+          driveStatus: 'idle',
+          audioTracks: [
+            { index: 0, role: 'mix', label: 'Mixed Audio' },
+            { index: 1, role: 'system', label: 'Desktop Audio' },
+            { index: 2, role: 'microphone', label: 'Microphone' }
+          ]
+        }
+      ]
     });
 
     sandbox.load();
@@ -89,9 +106,13 @@ async function runSmokeTest(pluginDir) {
       filePath: 'C:\\Videos\\HydroClips\\SmokeTestManual.mp4',
       duration: 12.5,
       size: 2500000,
-      createdAt: '2026-10-09T12:00:00.000Z',
+      createdAt: '2026-12-28T12:05:00.000Z',
       type: 'manual',
-      driveStatus: 'idle'
+      driveStatus: 'idle',
+      audioTracks: [
+        { index: 0, role: 'system', label: 'Desktop Audio' },
+        { index: 1, role: 'microphone', label: 'Microphone' }
+      ]
     });
     await sandbox.emitScreenshot({
       id: 'shot-1',
@@ -99,13 +120,20 @@ async function runSmokeTest(pluginDir) {
       filePath: 'C:\\Videos\\HydroClips\\SmokeTestShot.png',
       duration: 0,
       size: 420000,
-      createdAt: '2026-10-09T12:01:00.000Z',
+      createdAt: '2026-12-28T12:06:00.000Z',
       type: 'screenshot',
       driveStatus: 'idle'
     });
     await sandbox.emitRecordingStop();
 
     const stateAfterHooks = sandbox.getState();
+    for (const sc of stateAfterHooks.shortcuts) {
+      await sandbox.emitShortcut(sc.id);
+    }
+    for (const item of stateAfterHooks.trayItems) {
+      await sandbox.emitTrayClick(item.id);
+    }
+
     const actionIds = new Set();
     for (const btn of stateAfterHooks.buttons) {
       if (btn.actionId) actionIds.add(btn.actionId);
@@ -122,8 +150,8 @@ async function runSmokeTest(pluginDir) {
       const res = await sandbox.invokeAction(actionId, { source: 'cli-smoke-test' });
       if (!res.success) {
         const msg = String(res.error || '');
-        const isExpectedUnconfiguredWebhook = /webhook|https|endpoint|configure/i.test(msg);
-        if (!isExpectedUnconfiguredWebhook) {
+        const isExpectedUnconfigured = /webhook|https|endpoint|configure|channel|api url|api key|route/i.test(msg);
+        if (!isExpectedUnconfigured) {
           console.error(`  [ERROR] Action "${actionId}" failed: ${msg}`);
           return 1;
         }
@@ -135,7 +163,7 @@ async function runSmokeTest(pluginDir) {
 
     const finalState = sandbox.getState();
     console.log(
-      `[PASS] ${finalState.manifest.id} (${finalState.buttons.length} buttons, ${finalState.tabs.length} tabs, ${finalState.logs.length} logs, activeTimers=${finalState.activeTimers.timeouts}/${finalState.activeTimers.intervals})`
+      `[PASS] ${finalState.manifest.id} (buttons=${finalState.buttons.length}, tabs=${finalState.tabs.length}, windows=${finalState.windows.length}, overlays=${finalState.overlays.length}, shortcuts=${finalState.shortcuts.length}, tray=${finalState.trayItems.length}, logs=${finalState.logs.length})`
     );
     return 0;
   } finally {

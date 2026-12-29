@@ -3,9 +3,25 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { MAX_STORAGE_BYTES, MAX_WINDOWS } = require('./constants');
 
 function deepClone(value) {
+  if (value === undefined) return undefined;
   return JSON.parse(JSON.stringify(value));
+}
+
+function createTextOnlyPath(nodePath) {
+  return {
+    join: (...parts) => nodePath.join(...parts),
+    resolve: (...parts) => nodePath.resolve(...parts),
+    dirname: (p) => nodePath.dirname(p),
+    basename: (p, ext) => nodePath.basename(p, ext),
+    extname: (p) => nodePath.extname(p),
+    normalize: (p) => nodePath.normalize(p),
+    isAbsolute: (p) => nodePath.isAbsolute(p),
+    relative: (from, to) => nodePath.relative(from, to),
+    sep: nodePath.sep
+  };
 }
 
 function createPluginSandbox(dirPath, options = {}) {
@@ -23,12 +39,31 @@ function createPluginSandbox(dirPath, options = {}) {
   }
 
   const persistManifest = Boolean(options.persistManifest);
+  const storageMap = new Map();
+  if (options.initialStorage && typeof options.initialStorage === 'object') {
+    for (const [k, v] of Object.entries(options.initialStorage)) {
+      storageMap.set(k, deepClone(v));
+    }
+  }
+
   const logs = [];
   const notifications = [];
   const buttons = new Map();
   const tabs = new Map();
+  const windows = new Map();
+  const overlays = new Map();
+  const shortcuts = new Map();
+  const trayItems = new Map();
+  const externalUrls = [];
+  const openedClips = [];
+  const revealedClips = [];
+  const initialClips = Array.isArray(options.initialClips) ? deepClone(options.initialClips) : [];
   const activeTimeouts = new Set();
   const activeIntervals = new Set();
+
+  let injectedCss = '';
+  let accent = null;
+  let windowMode = 'window';
 
   if (manifest.ui && Array.isArray(manifest.ui.buttons)) {
     for (const btn of manifest.ui.buttons) {
@@ -38,6 +73,21 @@ function createPluginSandbox(dirPath, options = {}) {
   if (manifest.ui && Array.isArray(manifest.ui.tabs)) {
     for (const tab of manifest.ui.tabs) {
       if (tab && tab.id) tabs.set(tab.id, deepClone(tab));
+    }
+  }
+
+  function storageObject() {
+    const out = {};
+    for (const [k, v] of storageMap.entries()) {
+      out[k] = deepClone(v);
+    }
+    return out;
+  }
+
+  function assertStorageLimit(nextObj) {
+    const bytes = new TextEncoder().encode(JSON.stringify(nextObj)).length;
+    if (bytes > MAX_STORAGE_BYTES) {
+      throw new Error(`Storage quota exceeded (${bytes} > ${MAX_STORAGE_BYTES} bytes).`);
     }
   }
 
@@ -93,6 +143,32 @@ function createPluginSandbox(dirPath, options = {}) {
     clearInterval(handle);
   }
 
+  function normalizeResponse(resp, fallbackUrl) {
+    if (!resp) {
+      return {
+        ok: false,
+        status: 0,
+        statusText: '',
+        url: fallbackUrl,
+        headers: { get: () => null },
+        text: async () => '',
+        json: async () => { throw new Error('Empty response'); }
+      };
+    }
+    const headersObj = resp.headers && typeof resp.headers.get === 'function'
+      ? { get: (name) => resp.headers.get(name) }
+      : { get: () => null };
+    return {
+      ok: Boolean(resp.ok),
+      status: typeof resp.status === 'number' ? resp.status : 0,
+      statusText: String(resp.statusText || ''),
+      url: String(resp.url || fallbackUrl),
+      headers: headersObj,
+      text: typeof resp.text === 'function' ? () => resp.text() : async () => '',
+      json: typeof resp.json === 'function' ? () => resp.json() : async () => ({})
+    };
+  }
+
   const context = {
     get manifest() {
       return deepClone(manifest);
@@ -100,7 +176,7 @@ function createPluginSandbox(dirPath, options = {}) {
     getConfig() {
       return deepClone(manifest.config || {});
     },
-    saveConfig(values) {
+    async saveConfig(values) {
       if (!values || typeof values !== 'object' || Array.isArray(values)) return;
       manifest.config = Object.assign({}, manifest.config || {}, deepClone(values));
       if (persistManifest) {
@@ -110,8 +186,9 @@ function createPluginSandbox(dirPath, options = {}) {
     log(message, level = 'info') {
       pushLog(message, level);
     },
-    showNotification(title, message, type = 'success') {
-      const normalized = type === 'warning' ? 'info' : String(type || 'success');
+    async showNotification(title, message, type = 'success') {
+      const allowed = new Set(['info', 'success', 'error', 'recording']);
+      const normalized = allowed.has(type) ? type : 'info';
       notifications.push({
         title: String(title),
         message: String(message),
@@ -119,48 +196,198 @@ function createPluginSandbox(dirPath, options = {}) {
         timestamp: new Date().toISOString()
       });
     },
-    fetch(url, init) {
+    async fetch(url, init) {
+      const strUrl = String(url || '');
+      if (!/^https?:\/\//i.test(strUrl)) {
+        throw new Error('context.fetch only supports http(s) URLs.');
+      }
       if (typeof options.fetchImpl === 'function') {
-        return options.fetchImpl(url, init);
+        const resp = await options.fetchImpl(strUrl, init);
+        return normalizeResponse(resp, strUrl);
       }
       if (options.mockOnlyFetch) {
-        return Promise.reject(new Error('Network fetch is disabled in mockOnlyFetch sandbox mode.'));
+        throw new Error('Network fetch is disabled in mockOnlyFetch sandbox mode.');
       }
       if (typeof globalThis.fetch !== 'function') {
-        return Promise.reject(new Error('global fetch is not available in this Node runtime.'));
+        throw new Error('global fetch is not available in this Node runtime.');
       }
-      return globalThis.fetch(url, init);
+      const resp = await globalThis.fetch(strUrl, init);
+      return normalizeResponse(resp, strUrl);
+    },
+    async openExternal(url) {
+      const strUrl = String(url || '');
+      if (!/^https?:\/\//i.test(strUrl)) {
+        throw new Error('openExternal only supports http(s) URLs.');
+      }
+      externalUrls.push(strUrl);
+    },
+    storage: {
+      async get(key, fallback) {
+        if (!storageMap.has(String(key))) {
+          return fallback === undefined ? undefined : deepClone(fallback);
+        }
+        return deepClone(storageMap.get(String(key)));
+      },
+      async set(key, value) {
+        const next = storageObject();
+        next[String(key)] = deepClone(value);
+        assertStorageLimit(next);
+        storageMap.set(String(key), deepClone(value));
+      },
+      async remove(key) {
+        storageMap.delete(String(key));
+      },
+      async all() {
+        return storageObject();
+      },
+      async clear() {
+        storageMap.clear();
+      }
     },
     ui: {
-      registerButton(button) {
+      async registerButton(button) {
         if (!button || !button.id) return;
         buttons.set(button.id, deepClone(button));
         syncManifestUi();
       },
-      removeButton(id) {
+      async removeButton(id) {
         buttons.delete(id);
         syncManifestUi();
       },
-      registerTab(tab) {
+      async registerTab(tab) {
         if (!tab || !tab.id) return;
         const existing = tabs.get(tab.id);
         const merged = Object.assign({ content: '', actions: [] }, existing || {}, deepClone(tab));
         tabs.set(tab.id, merged);
         syncManifestUi();
       },
-      removeTab(id) {
+      async removeTab(id) {
         tabs.delete(id);
         syncManifestUi();
       },
-      updateTab(id, updates) {
+      async updateTab(id, updates) {
         const existing = tabs.get(id);
         if (!existing || !updates || typeof updates !== 'object') return;
         Object.assign(existing, deepClone(updates));
       },
-      setTabContent(id, html) {
+      async setTabContent(id, html) {
         const existing = tabs.get(id);
         if (!existing) return;
         existing.content = String(html);
+      },
+      async injectCss(css) {
+        injectedCss = String(css || '');
+      },
+      async removeCss() {
+        injectedCss = '';
+      },
+      async setAccent(hex) {
+        accent = String(hex || '');
+      },
+      async resetAccent() {
+        accent = null;
+      }
+    },
+    window: {
+      async getMode() {
+        return windowMode;
+      },
+      async setMode(mode) {
+        if (mode !== 'window' && mode !== 'panel') {
+          throw new Error(`Invalid window mode: ${mode}`);
+        }
+        windowMode = mode;
+      },
+      async hide() {
+        // No-op in headless sandbox.
+      }
+    },
+    windows: {
+      async open(id, opts = {}) {
+        const key = String(id || '');
+        if (!key) throw new Error('Window id is required.');
+        if (!windows.has(key) && windows.size + overlays.size >= MAX_WINDOWS) {
+          throw new Error(`Window limit exceeded (max ${MAX_WINDOWS}).`);
+        }
+        windows.set(key, Object.assign({ id: key, isOverlay: false, messages: [] }, deepClone(opts)));
+      },
+      async update(id, updates = {}) {
+        const existing = windows.get(String(id));
+        if (!existing) return;
+        Object.assign(existing, deepClone(updates));
+      },
+      async close(id) {
+        windows.delete(String(id));
+      },
+      async post(id, data) {
+        const existing = windows.get(String(id));
+        if (!existing) return;
+        existing.messages.push(deepClone(data));
+      },
+      async list() {
+        return Array.from(windows.values()).map(deepClone);
+      },
+      async closeAll() {
+        windows.clear();
+      }
+    },
+    overlays: {
+      async open(id, opts = {}) {
+        const key = String(id || '');
+        if (!key) throw new Error('Overlay id is required.');
+        if (!overlays.has(key) && windows.size + overlays.size >= MAX_WINDOWS) {
+          throw new Error(`Window/overlay limit exceeded (max ${MAX_WINDOWS}).`);
+        }
+        overlays.set(key, Object.assign({ id: key, isOverlay: true, clickThrough: false, messages: [] }, deepClone(opts)));
+      },
+      async update(id, updates = {}) {
+        const existing = overlays.get(String(id));
+        if (!existing) return;
+        Object.assign(existing, deepClone(updates));
+      },
+      async close(id) {
+        overlays.delete(String(id));
+      },
+      async post(id, data) {
+        const existing = overlays.get(String(id));
+        if (!existing) return;
+        existing.messages.push(deepClone(data));
+      },
+      async list() {
+        return Array.from(overlays.values()).map(deepClone);
+      },
+      async closeAll() {
+        overlays.clear();
+      }
+    },
+    shortcuts: {
+      async register(id, accelerator) {
+        if (!id || !accelerator) throw new Error('Shortcut id and accelerator are required.');
+        shortcuts.set(String(id), { id: String(id), accelerator: String(accelerator) });
+      },
+      async unregister(id) {
+        shortcuts.delete(String(id));
+      }
+    },
+    tray: {
+      async addItem(id, label) {
+        if (!id || !label) throw new Error('Tray item id and label are required.');
+        trayItems.set(String(id), { id: String(id), label: String(label) });
+      },
+      async removeItem(id) {
+        trayItems.delete(String(id));
+      }
+    },
+    clips: {
+      async list(limit) {
+        const max = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.floor(Number(limit)) : initialClips.length;
+        return deepClone(initialClips.slice(0, max));
+      },
+      async open(id) {
+        openedClips.push(String(id));
+      },
+      async showInFolder(id) {
+        revealedClips.push(String(id));
       }
     }
   };
@@ -183,9 +410,11 @@ function createPluginSandbox(dirPath, options = {}) {
       clearTimeout: trackedClearTimeout,
       setInterval: trackedSetInterval,
       clearInterval: trackedClearInterval,
-      Buffer,
-      path,
-      fs,
+      URL,
+      URLSearchParams,
+      TextEncoder,
+      TextDecoder,
+      path: createTextOnlyPath(path),
       __dirname: resolvedDir
     };
 
@@ -205,7 +434,7 @@ function createPluginSandbox(dirPath, options = {}) {
     const mod = ensureLoaded();
     if (!manifest.enabled) return;
     if (typeof mod.onInit === 'function') {
-      mod.onInit(context);
+      await mod.onInit(context);
     }
   }
 
@@ -241,6 +470,38 @@ function createPluginSandbox(dirPath, options = {}) {
     }
   }
 
+  async function emitShortcut(id) {
+    const mod = ensureLoaded();
+    if (!manifest.enabled) return;
+    if (typeof mod.onShortcut === 'function') {
+      await mod.onShortcut(String(id), context);
+    }
+  }
+
+  async function emitTrayClick(id) {
+    const mod = ensureLoaded();
+    if (!manifest.enabled) return;
+    if (typeof mod.onTrayClick === 'function') {
+      await mod.onTrayClick(String(id), context);
+    }
+  }
+
+  async function emitWindowMessage(windowId, data) {
+    const mod = ensureLoaded();
+    if (!manifest.enabled) return;
+    if (typeof mod.onWindowMessage === 'function') {
+      await mod.onWindowMessage(String(windowId), deepClone(data), context);
+    }
+  }
+
+  async function emitWindowClosed(windowId) {
+    const mod = ensureLoaded();
+    if (!manifest.enabled) return;
+    if (typeof mod.onWindowClosed === 'function') {
+      await mod.onWindowClosed(String(windowId), context);
+    }
+  }
+
   async function invokeAction(actionId, data) {
     const mod = ensureLoaded();
     if (!manifest.enabled) {
@@ -265,10 +526,21 @@ function createPluginSandbox(dirPath, options = {}) {
     return {
       manifest: deepClone(manifest),
       config: deepClone(manifest.config || {}),
+      storage: storageObject(),
       logs: deepClone(logs),
       notifications: deepClone(notifications),
       buttons: Array.from(buttons.values()).map(deepClone),
       tabs: Array.from(tabs.values()).map(deepClone),
+      injectedCss,
+      accent,
+      windowMode,
+      windows: Array.from(windows.values()).map(deepClone),
+      overlays: Array.from(overlays.values()).map(deepClone),
+      shortcuts: Array.from(shortcuts.values()).map(deepClone),
+      trayItems: Array.from(trayItems.values()).map(deepClone),
+      externalUrls: deepClone(externalUrls),
+      openedClips: deepClone(openedClips),
+      revealedClips: deepClone(revealedClips),
       activeTimers: {
         timeouts: activeTimeouts.size,
         intervals: activeIntervals.size
@@ -294,6 +566,10 @@ function createPluginSandbox(dirPath, options = {}) {
     emitRecordingStop,
     emitClipSaved,
     emitScreenshot,
+    emitShortcut,
+    emitTrayClick,
+    emitWindowMessage,
+    emitWindowClosed,
     invokeAction,
     getState,
     cleanupTimers
