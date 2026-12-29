@@ -34,6 +34,14 @@ node ./bin/hydroclips-plugin.js pack ./my-plugin ./dist/my-plugin
 | `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `Promise`, `JSON` | Global `fetch`, `XMLHttpRequest`, `importScripts`, `AbortController` |
 | `context.storage`, `fetch`, `openExternal`, `ui`, `window`, `windows`, `overlays`, `shortcuts`, `tray`, `clips` | Electron `ipcRenderer`, `desktopCapturer`, `app`, `BrowserWindow` |
 
+## Companion Plugins
+
+Explore 16 real, MIT-licensed v2.1.5 plugins built and tested with this SDK in [**`HydroClips/hydroclips-community-plugins`**](https://github.com/HydroClips/hydroclips-community-plugins) (click-through overlays, crosshair, chat dock, theme studio, audio inspector, OBS/DaVinci/Premiere markers, AI titles, Discord & multi-route webhooks).
+
+## Contributing
+
+Contributions are welcome! Browse open [`good first issue`](https://github.com/HydroClips/hydroclips-plugin-sdk/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) tickets or read [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Running Tests
 
 ```bash
